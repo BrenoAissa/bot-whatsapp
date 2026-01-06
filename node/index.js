@@ -12,8 +12,19 @@ if (!fs.existsSync(AUDIO_DIR)) {
   fs.mkdirSync(AUDIO_DIR);
 }
 
+// CONFIGURAÇÃO DO PUPPETEER PARA ORACLE CLOUD (LINUX)
 const client = new Client({
-  authStrategy: new LocalAuth()
+  authStrategy: new LocalAuth(),
+  puppeteer: {
+    executablePath: '/snap/bin/chromium', // <--- O SEGREDO ESTÁ AQUI
+    headless: true,
+    args: [
+      '--no-sandbox',
+      '--disable-setuid-sandbox',
+      '--disable-dev-shm-usage',
+      '--disable-gpu'
+    ]
+  }
 });
 
 client.on("qr", qr => {
@@ -25,16 +36,10 @@ client.on("ready", () => {
 });
 
 client.on("message", async msg => {
-
-  // =========================
-  // 🎙️ TRANSCRIÇÃO DE ÁUDIO
-  // =========================
+  // --- LÓGICA DE TRANSCRIÇÃO ---
   if (msg.hasMedia && msg.type === "ptt") {
     try {
-      await msg.reply("🎧 Recebi o áudio, transcrevendo...");
-
       const media = await msg.downloadMedia();
-
       const timestamp = Date.now();
       const oggPath = path.join(AUDIO_DIR, `${timestamp}.ogg`);
       const wavPath = path.join(AUDIO_DIR, `${timestamp}.wav`);
@@ -43,44 +48,42 @@ client.on("message", async msg => {
 
       exec(`ffmpeg -y -i "${oggPath}" "${wavPath}"`, async (error) => {
         if (error) {
-          await msg.reply("❌ Erro ao converter o áudio.");
-          return;
+          console.error("Erro FFmpeg:", error);
+          return; // Falha silenciosa para não travar
         }
 
-        const formData = new FormData();
-        formData.append("audio", fs.createReadStream(wavPath));
+        try {
+            const formData = new FormData();
+            formData.append("audio", fs.createReadStream(wavPath));
 
-        const response = await axios.post(
-          "http://localhost:5000/transcrever",
-          formData,
-          { headers: formData.getHeaders() }
-        );
+            // Envia para o Python local
+            const response = await axios.post(
+              "http://127.0.0.1:5000/transcrever",
+              formData,
+              { headers: formData.getHeaders() }
+            );
 
-        const texto = response.data.texto || "Não consegui transcrever 😕";
+            const texto = response.data.texto;
+            if (texto) msg.reply(`📝 *Transcrição:*\n${texto}`);
 
-        await msg.reply(`📝 *Transcrição:*\n${texto}`);
+            // Limpa arquivos
+            fs.unlinkSync(oggPath);
+            fs.unlinkSync(wavPath);
+
+        } catch (apiError) {
+            console.error("Erro API Python:", apiError.message);
+        }
       });
+    } catch (err) { console.error(err); }
+  }
 
-    } catch (err) {
-      console.error(err);
-      await msg.reply("❌ Erro ao processar o áudio.");
+  // --- LÓGICA DE GASTOS ---
+  if (msg.body.toLowerCase().startsWith("gastei")) {
+    const partes = msg.body.split(" ");
+    if(partes.length >= 3) {
+        msg.reply(`💸 *Gasto Anotado!*\nValor: R$ ${partes[1]}\nItem: ${partes.slice(2).join(" ")}`);
     }
   }
-
-  // =========================
-  // 💰 CONTROLE DE GASTOS
-  // =========================
-  if (msg.body.toLowerCase().startsWith("gastei")) {
-    // Exemplo: "gastei 50 mercado"
-    const partes = msg.body.split(" ");
-    const valor = partes[1];
-    const descricao = partes.slice(2).join(" ");
-
-    await msg.reply(
-      `💸 *Gasto registrado!*\n\n💰 Valor: R$ ${valor}\n📌 Descrição: ${descricao}`
-    );
-  }
-
 });
 
 client.initialize();
