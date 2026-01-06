@@ -1,40 +1,38 @@
 from flask import Flask, request, jsonify
-import subprocess
+import whisper
 import os
-import uuid
 
 app = Flask(__name__)
 
-AUDIO_DIR = "audios"
-os.makedirs(AUDIO_DIR, exist_ok=True)
+print("--- INICIANDO CARGAMENTO DA IA (BASE) ---")
+model = whisper.load_model("base") 
+print("--- IA CARREGADA COM SUCESSO ---")
 
-@app.route("/transcrever", methods=["POST"])
+@app.route('/transcrever', methods=['POST'])
 def transcrever():
-    if "audio" not in request.files:
-        return jsonify({"erro": "Nenhum áudio enviado"}), 400
+    if 'audio' not in request.files:
+        return jsonify({"erro": "Nenhum arquivo enviado"}), 400
 
-    audio = request.files["audio"]
-    file_id = str(uuid.uuid4())
-    wav_path = os.path.join(AUDIO_DIR, f"{file_id}.wav")
-
-    audio.save(wav_path)
+    audio_file = request.files['audio']
+    caminho_temp = "temp_audio.wav"
+    audio_file.save(caminho_temp)
 
     try:
-        result = subprocess.run(
-            ["whipper", wav_path],
-            capture_output=True,
-            text=True
-        )
-
-        texto = result.stdout.strip()
-
-        return jsonify({
-            "texto": texto
-        })
-
+        result = model.transcribe(caminho_temp, language='pt', fp16=False)
+        
+        texto = result['text']
+        print(f"✅ Texto detectado: {texto}")
+        
+        return jsonify({"texto": texto})
+    
     except Exception as e:
+        print(f"❌ ERRO NO PYTHON: {str(e)}")
         return jsonify({"erro": str(e)}), 500
+        
+    finally:
+        if os.path.exists(caminho_temp):
+            os.remove(caminho_temp)
 
-
-if __name__ == "__main__":
-    app.run(port=5000, debug=True)
+if __name__ == '__main__':
+    # Roda na porta 5000
+    app.run(host='0.0.0.0', port=5000)
